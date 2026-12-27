@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>New-Token Scanner (paper trading)</title>
+<style>
+  :root {
+    --bg: #0e1116; --card: #161b22; --line: #262c36; --text: #e6edf3;
+    --muted: #8b949e; --green: #3fb950; --red: #f85149; --amber: #d29922;
+    --blue: #58a6ff; --violet: #bc8cff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--blue); text-decoration: none; } a:hover { text-decoration: underline; }
+  header { padding: 16px 24px; border-bottom: 1px solid var(--line);
+           display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+  h1 { font-size: 18px; margin: 0; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  .muted { color: var(--muted); }
+  .banner { background: #3a1214; border: 1px solid #6e2327; color: #ffb3ad; padding: 10px 24px; font-size: 13px; }
+  main { padding: 20px 24px; display: grid; gap: 18px; max-width: 1500px; margin: 0 auto; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+  .kpi .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .kpi .l { color: var(--muted); font-size: 12px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: pointer; user-select: none; }
+  td.num, th.num { text-align: right; }
+  tr.main:hover { background: #1c222b; cursor: pointer; }
+  .pos { color: var(--green); } .neg { color: var(--red); } .warn { color: var(--amber); }
+  .bar { position: relative; width: 100px; height: 18px; background: #0b0e13; border-radius: 4px; overflow: hidden; display: inline-block; vertical-align: middle; }
+  .bar span { position: absolute; inset: 0 auto 0 0; border-radius: 4px; }
+  .bar b { position: absolute; inset: 0; text-align: center; font-size: 12px; line-height: 18px; font-weight: 600; }
+  .tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 10px; margin-right: 4px; border: 1px solid; }
+  .tag.volume_spike { color: var(--amber); border-color: #5c4813; }
+  .tag.new { color: var(--violet); border-color: #4b3579; }
+  .tag.trending { color: var(--blue); border-color: #1f4170; }
+  .tag.boosted { color: var(--muted); border-color: var(--line); }
+  .tag.relaunch { color: var(--red); border-color: #6e2327; }
+  .chain { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-left: 4px; }
+  .detail td { background: #11161d; white-space: normal; }
+  .why { display: grid; grid-template-columns: 170px 70px 1fr; gap: 4px 12px; font-size: 13px; padding: 6px 4px; }
+  .controls { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+  input[type=search], select { background: #0b0e13; border: 1px solid var(--line); color: var(--text); padding: 6px 10px; border-radius: 6px; }
+  .sugg { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .sugg .card { padding: 12px; }
+  .scroll { overflow-x: auto; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--green); margin-right: 6px; }
+  .dot.busy { background: var(--amber); animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  ul.safety { margin: 4px 0 0; padding-left: 18px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>New-Token Scanner <span class="muted" style="font-weight:400">· Solana, Base &amp; Ethereum · paper trading</span></h1>
+  <div id="status" class="muted">Connecting…</div>
+</header>
+<div class="banner">
+  <b>Paper trading only. No wallet is connected.</b> About 98% of tokens launched on pump.fun collapsed into pump-and-dumps or rugs (Solidus Labs, 2025).
+  Safety checks catch common traps but not all of them. The Setup Score is a checklist, not a probability or a promise of profit.
+</div>
+<main>
+  <section class="kpis" id="kpis"></section>
+
+  <section class="card" id="aggCard">
+    <div style="display:flex;flex-wrap:wrap;gap:18px;align-items:center">
+      <h2 style="margin:0">Trade aggressiveness</h2>
+      <span class="muted" style="font-size:12px">Cautious</span>
+      <input type="range" id="agg" min="1" max="5" step="1" style="width:260px;accent-color:var(--amber)">
+      <span class="muted" style="font-size:12px">Maximum</span>
+      <b id="aggName"></b><span class="muted" id="aggSaved" style="font-size:12px"></span>
+    </div>
+    <div id="aggDesc" style="font-size:13px;margin-top:8px"></div>
+    <div class="muted" style="font-size:12px;margin-top:4px">Takes effect on the next scan and applies to open trades' target and stop too. Scam filters and safety checks are the same at every level. Bets never go over $30.</div>
+    <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+    <div style="display:flex;flex-wrap:wrap;gap:18px;align-items:center">
+      <h2 style="margin:0">Portfolio at work</h2>
+      <span class="muted" style="font-size:12px">0%</span>
+      <input type="range" id="dep" min="0" max="100" step="5" style="width:260px;accent-color:var(--blue)">
+      <span class="muted" style="font-size:12px">100%</span>
+      <b id="depPct"></b><span class="muted" id="depSaved" style="font-size:12px"></span>
+    </div>
+    <div style="margin-top:8px;display:flex;align-items:center;gap:12px;font-size:13px">
+      <span class="bar" style="width:260px;height:10px"><span id="depUsed" style="background:var(--blue)"></span><span id="depCap" style="background:transparent;border-right:2px solid var(--amber);border-radius:0"></span></span>
+      <span id="depDesc"></span>
+    </div>
+    <div class="muted" style="font-size:12px;margin-top:4px">The most of your paper balance that may sit in open trades. Raise it to let the bot buy more. Lower it and the bot sells the same share of every open trade until it fits (fees apply), within about 30 seconds.</div>
+    <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+    <label style="display:flex;gap:10px;align-items:center;cursor:pointer">
+      <input type="checkbox" id="lockIn" style="width:16px;height:16px;accent-color:var(--green)">
+      <span><b>Portfolio take-profit</b> <span class="muted">sell everything when the whole portfolio is up <span id="lockPct">10</span>%, then keep trading</span></span>
+      <span class="muted" id="lockSaved" style="font-size:12px"></span>
+    </label>
+    <div id="lockDesc" style="font-size:13px;margin-top:6px"></div>
+  </section>
+
+  <section class="card" id="aiCard">
+    <h2>AI review <span class="muted" id="aiNote" style="font-weight:400"></span></h2>
+    <div id="aiStatus" style="font-size:13px;margin-bottom:8px"></div>
+    <div class="scroll"><table id="aiTbl"></table></div>
+  </section>
+
+  <section class="card">
+    <h2>Trade ideas <span class="muted" id="ideasNote" style="font-weight:400"></span></h2>
+    <div class="sugg" id="ideas"></div>
+  </section>
+
+  <section class="grid2">
+    <div class="card">
+      <h2>Open paper positions</h2>
+      <div class="scroll"><table id="openTbl"></table></div>
+    </div>
+    <div class="card">
+      <h2>Did the score work? <span class="muted" style="font-weight:400">(closed paper trades)</span></h2>
+      <div id="bands"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Token scan</h2>
+    <div class="controls">
+      <input type="search" id="q" placeholder="Search token…">
+      <select id="fChain"><option value="">All chains</option><option>solana</option><option>base</option><option>ethereum</option></select>
+      <label><input type="checkbox" id="fSafe" checked> Hide "Avoid" and "Too thin"</label>
+      <label><input type="checkbox" id="fSpike"> Volume spikes only</label>
+      <label><input type="checkbox" id="fNew"> Under 24h old</label>
+      <span class="muted" id="count"></span>
+    </div>
+    <div class="scroll"><table id="scanTbl"></table></div>
+  </section>
+
+  <section class="grid2">
+    <div class="card">
+      <h2>Closed paper trades</h2>
+      <div class="scroll"><table id="closedTbl"></table></div>
+    </div>
+    <div class="card">
+      <h2>How the Setup Score works</h2>
+      <div class="muted" style="font-size:13px">
+        <p><b>Step 1, safety first.</b> Each token with real liquidity gets a rug check (RugCheck on Solana, GoPlus on Base and Ethereum). Any serious problem marks it <b class="neg">Avoid</b> and caps the score at 15. Serious problems are: the creator can mint more tokens or freeze yours, the liquidity isn't locked, it's a honeypot you can't sell, high hidden taxes, or the top 10 wallets own over half the supply. Smaller concerns cost 8 points each.</p>
+        <p><b>Step 2, opportunity points (up to 100):</b></p>
+        <ul>
+          <li><b>Volume momentum (25):</b> volume now vs its recent normal.</li>
+          <li><b>Buy pressure (20):</b> share of the last hour's trades that were buys.</li>
+          <li><b>Liquidity (20):</b> pool size, so your own trade doesn't move the price.</li>
+          <li><b>Activity (15):</b> number of trades, which shows real interest.</li>
+          <li><b>Not chasing (10):</b> it hasn't already gone vertical.</li>
+          <li><b>Age (10):</b> survived the first chaotic, bot-dominated minutes.</li>
+        </ul>
+        <p>Tokens without a safety check yet are capped at 45, so they're never traded. Ideas whose round-trip cost is over the limit in settings (8%) are skipped too. Pools under the minimum liquidity are "Too thin".</p>
+        <p><b>Scam filters</b> (added after the first test lost $90 to Base rug pulls): tokens with 20+ trades but under 10% sells, and names relaunched on new addresses within 7 days, are marked Avoid. Nothing under 1 hour old is bought. Liquidity counts only the SOL/ETH/USDC side of the pool, and open trades are re-checked every 30 seconds.</p>
+        <p>A token at or above the <b>buy score</b> set by the aggressiveness slider becomes a paper trade. The bet grows with the score, up to the slider's maximum at 75+. "Did the score work?" tracks how those trades actually ended after all costs. That number, once there are 30+ trades, is the honest answer to "how likely is this to work?"</p>
+      </div>
+    </div>
+  </section>
+  <div class="muted" id="errors" style="font-size:12px"></div>
+</main>
+
+<script>
+const S = { rows: [], sort: "score", dir: -1, open: new Set() };
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const safeUrl = u => (typeof u === "string" && /^https:\/\/(dexscreener\.com|rugcheck\.xyz|gopluslabs\.io)\//.test(u)) ? u : null;
+
+function money(x, d = 2) { return x == null ? "–" : "$" + Number(x).toLocaleString(undefined, {minimumFractionDigits: d, maximumFractionDigits: d}); }
+function signedMoney(x) { return x == null ? "–" : `<span class="${x >= 0 ? "pos" : "neg"}">${x >= 0 ? "+" : "−"}${money(Math.abs(x))}</span>`; }
+function big(x) {
+  if (x == null) return "–";
+  if (x >= 1e9) return "$" + (x / 1e9).toFixed(2) + "B";
+  if (x >= 1e6) return "$" + (x / 1e6).toFixed(1) + "M";
+  if (x >= 1e3) return "$" + (x / 1e3).toFixed(0) + "K";
+  return "$" + x.toFixed(0);
+}
+function price(x) {
+  if (x == null) return "–";
+  if (x >= 1) return "$" + x.toFixed(x >= 100 ? 2 : 4);
+  return "$" + Number(x).toPrecision(4);
+}
+function pct(x, d = 1) { return x == null ? "–" : `<span class="${x >= 0 ? "pos" : "neg"}">${x >= 0 ? "+" : ""}${x.toFixed(d)}%</span>`; }
+function age(h) { if (h == null) return "–"; if (h < 1) return Math.round(h * 60) + "m"; if (h < 48) return h.toFixed(1) + "h"; return Math.round(h / 24) + "d"; }
+function scoreColor(r) { return r.label === "Avoid" ? "var(--red)" : r.score >= 75 ? "var(--green)" : r.score >= 60 ? "#2ea043aa" : r.score >= 40 ? "var(--amber)" : "#6e7681"; }
+function scoreBar(r) {
+  return `<span class="bar" title="${esc(r.label)}"><span style="width:${Math.max(r.score, 4)}%;background:${scoreColor(r)}"></span><b>${r.label === "Avoid" ? "AVOID" : r.score}</b></span>`;
+}
+const TAGS = { volume_spike: "volume spike", new: "new", trending: "trending", boosted: "paid boost", relaunch: "relaunched name" };
+function tags(r) { return r.flags.map(f => `<span class="tag ${f}" ${f === "boosted" ? 'title="Someone paid DEX Screener to promote this token. Not a quality signal."' : ""}>${TAGS[f] || f}</span>`).join(""); }
+function safetyCell(r) {
+  const s = r.safety;
+  if (!s) return `<span class="muted">not checked</span>`;
+  if (s.dangers.length) return `<span class="neg">✗ ${s.dangers.length} danger</span>`;
+  if (s.warns.length) return `<span class="warn">⚠ ${s.warns.length} warning</span>`;
+  return `<span class="pos">✓ passed</span>`;
+}
+function ago(iso) {
+  if (!iso) return "–";
+  const s = (Date.now() - new Date(iso)) / 1000;
+  if (s < 60) return Math.round(s) + "s ago";
+  if (s < 3600) return Math.round(s / 60) + "m ago";
+  return (s / 3600).toFixed(1) + "h ago";
+}
+const sym = r => `<b>${esc(r.symbol)}</b><span class="chain">${esc(r.chain)}</span>`;
+
+function renderStatus(st) {
+  const busy = st.status !== "Waiting for next scan";
+  let txt = `<span class="dot ${busy ? "busy" : ""}"></span>${esc(st.status)}`;
+  if (st.progress) txt += ` (${esc(st.progress)})`;
+  txt += ` · last scan ${ago(st.last_scan_finished)}`;
+  const stale = st.last_scan_finished && (Date.now() - new Date(st.last_scan_finished)) / 1000 > 3 * (st.config.scan_every_seconds || 180) + 120;
+  if (stale) txt += ` · <span class="neg">⚠ no scan has finished in a while; restart the scanner if this stays</span>`;
+  if (!busy && st.next_scan_at) {
+    const s = Math.max(0, Math.round((new Date(st.next_scan_at) - Date.now()) / 1000));
+    txt += ` · next in ${Math.floor(s / 60)}m ${s % 60}s`;
+  }
+  $("status").innerHTML = txt;
+}
+
+function renderKpis(st) {
+  const p = st.paper, t = st.stats || {}, cfg = st.config;
+  if (!p) return;
+  const wr = p.win_rate == null ? "–" : p.win_rate.toFixed(0) + "%";
+  $("kpis").innerHTML = [
+    ["Paper balance", money(p.equity), `started at ${money(p.start_balance)}`],
+    ["Total P&L", signedMoney(p.total_pnl), `${p.open.length} open · cash ${money(p.cash)}`],
+    ["Closed trades", p.closed_count, `win rate ${wr}`],
+    ["Tokens tracked", t.tracked ?? "–", `${t.checked ?? 0} rug-checked`],
+    ["Marked Avoid", t.avoided ?? "–", `${t.failed_safety ?? 0} failed rug checks · rest scam patterns`],
+    ["Cost per trade", `~${(2 * (cfg.swap_fee_pct + cfg.wallet_fee_pct + cfg.slippage_pct)).toFixed(1)}%+`, "fees + slippage, plus price impact"],
+  ].map(([l, v, sub]) => `<div class="card kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="l">${sub}</div></div>`).join("");
+}
+
+const AI_LABEL = { approve: ["pos", "✓ Approved"], shrink: ["warn", "↓ Smaller bet"], skip: ["neg", "✗ Skipped"] };
+function aiBadge(v) {
+  if (!v) return "";
+  if (v.error) return `<span class="muted" title="${esc(v.reason)}">AI: not reviewed</span>`;
+  const [cls, txt] = AI_LABEL[v.decision] || ["muted", v.decision];
+  const mult = v.decision === "shrink" ? ` (${Math.round(v.size_multiplier * 100)}%)` : "";
+  return `<span class="${cls}" title="${esc(v.reason)}">AI: ${txt}${mult}</span>`;
+}
+
+function renderAI(st) {
+  const a = st.ai, p = st.paper;
+  if (!a) return;
+  const statusTxt = {
+    on: `<span class="pos">● On</span> · Claude (${esc(a.model)}) checks every token that clears the buy score before the paper buy. It can approve, shrink or skip, never raise the bet. ${a.used_today} of ${a.max_per_day} reviews used today.`,
+    off: `<span class="warn">● Off</span> · trading on the rules alone. ${esc(a.detail)} See "AI review" in README.md.`,
+    error: `<span class="neg">● Off (problem)</span> · trading on the rules alone. ${esc(a.detail)}`,
+    disabled: `<span class="muted">● Turned off</span> · ${esc(a.detail)}`,
+  }[a.status] || esc(a.status);
+  let loss = "";
+  if (p) loss = `<br>Today's realized P&L ${signedMoney(p.realized_today)} · daily loss limit ${money(p.max_daily_loss)}` +
+    (p.daily_loss_hit ? ` · <span class="neg">limit hit: no new buys until tomorrow</span>` : "");
+  let cmp = "";
+  if (p && p.ai_bands) {
+    const b = p.ai_bands, f = x => `${x.trades} trades, ${x.wins} won, ${x.pnl >= 0 ? "+" : "−"}$${Math.abs(x.pnl).toFixed(2)}`;
+    if (b.approve.trades || b.shrink.trades)
+      cmp = `<br><span class="muted">Closed trades so far · AI approved: ${f(b.approve)} · AI shrank: ${f(b.shrink)} · no AI review: ${f(b.none)}</span>`;
+  }
+  $("aiStatus").innerHTML = statusTxt + loss + cmp;
+  $("aiNote").textContent = "· a second opinion on each buy, with a one-line reason";
+  const rec = a.recent || [];
+  if (!rec.length) { $("aiTbl").innerHTML = `<tr><td class="muted">No reviews yet. They appear when a token clears the buy score.</td></tr>`; return; }
+  $("aiTbl").innerHTML = `<tr><th>When</th><th>Token</th><th class="num">Score</th><th>Verdict</th><th>Reason</th></tr>` +
+    rec.slice(0, 12).map(v => `<tr><td class="muted">${ago(v.time)}</td><td><b>${esc(v.symbol)}</b><span class="chain">${esc(v.chain)}</span></td><td class="num">${v.score}</td>
+      <td>${aiBadge(v)}</td><td style="white-space:normal;font-size:13px">${esc(v.reason)}${v.red_flags && v.red_flags.length ? `<br><span class="muted">Red flags: ${esc(v.red_flags.join("; "))}</span>` : ""}</td></tr>`).join("");
+}
+
+function renderIdeas(rows, cfg) {
+  const ideas = rows.filter(r => r.suggestion).slice(0, 9);
+  $("ideasNote").textContent = `· score ${cfg.signal_score}+ and passed safety · $${cfg.paper_min_trade_usd}–$${cfg.paper_trade_size_usd} per trade, bigger for higher scores · sell half at +${cfg.half_profit_pct}%, trail the rest ${cfg.trail_pct}% below its peak, −${cfg.stop_loss_pct}% stop, out within ${cfg.max_hold_minutes} min`;
+  if (!ideas.length) {
+    $("ideas").innerHTML = `<div class="muted">Nothing passes right now. That's the scanner doing its job: most new tokens should be skipped.</div>`;
+    return;
+  }
+  $("ideas").innerHTML = ideas.map(r => {
+    const s = r.suggestion, link = safeUrl(r.url);
+    const top = [...r.parts].sort((a, b) => b.points - a.points)[0];
+    const w = r.safety ? r.safety.warns : [];
+    return `<div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div>${sym(r)} <span class="muted">${esc(r.name)}</span></div>${scoreBar(r)}
+      </div>
+      <div style="margin:6px 0">${tags(r)} <span class="muted">${age(r.age_h)} old · ${big(r.liquidity)} liquidity</span></div>
+      <div style="font-size:13px">
+        Entry ${price(s.entry)} · Sell half at ${price(s.half_at)} · Stop ${price(s.stop_loss)}<br>
+        Round-trip cost: <b>${r.breakeven_pct.toFixed(1)}%</b><br>
+        First half: ${pct(s.net_if_half)} net · If stop hits: ${pct(s.net_if_sl)} or worse<br>
+        <span class="muted">Main reason: ${esc(top.why)}</span>
+        ${r.ai ? `<br>${aiBadge(r.ai)} <span class="muted">${esc(r.ai.reason)}</span>` : ""}
+        ${w.length ? `<br><span class="warn">Warnings: ${esc(w.join(" "))}</span>` : ""}
+        ${link ? `<br><a href="${esc(link)}" target="_blank" rel="noopener">Chart on DEX Screener ↗</a>` : ""}
+      </div>
+    </div>`;
+  }).join("");
+}
+
+function renderOpen(p) {
+  if (!p || !p.open.length) { $("openTbl").innerHTML = `<tr><td class="muted">No open paper positions.</td></tr>`; return; }
+  let totCost = 0, totVal = 0;
+  $("openTbl").innerHTML = `<tr><th>Token</th><th class="num" title="Dollars spent to open the position, including buy fees">Cost</th><th class="num" title="Tokens held × current price, before sell fees">Value now</th><th class="num">Entry</th><th class="num">Now</th><th class="num">Change</th><th>Exit plan</th><th class="num">Liquidity</th><th class="num">Held</th><th class="num">Score</th><th>AI</th></tr>` +
+    p.open.map(o => {
+      const cfg = S.cfg || {};
+      const peak = o.peak_price || o.entry_price;
+      const plan = o.half_taken
+        ? `half sold · rest sells under ${price(Math.max(peak * (1 - cfg.trail_pct / 100), o.entry_price))}`
+        : `half at ${price(o.entry_price * (1 + cfg.half_profit_pct / 100))} · stop ${price(o.entry_price * (1 - cfg.stop_loss_pct / 100))}`;
+      const ch = (o.last_price / o.entry_price - 1) * 100;
+      const held = (Date.now() / 1000 - o.entry_time) / 3600;
+      const val = o.tokens * o.last_price;
+      totCost += o.cost; totVal += val;
+      return `<tr><td><b>${esc(o.symbol)}</b><span class="chain">${esc(o.chain)}</span></td><td class="num">${money(o.cost)}</td><td class="num">${money(val)} <span class="muted">(${signedMoney(val - o.cost)})</span></td>
+        <td class="num">${price(o.entry_price)}</td><td class="num">${price(o.last_price)}</td>
+        <td class="num">${pct(ch)}</td><td class="muted" style="font-size:12px">${plan}</td><td class="num">${big(o.last_liquidity)}</td><td class="num">${age(held)}</td><td class="num">${o.score}</td><td style="font-size:12px">${o.ai ? aiBadge(o.ai) : '<span class="muted">–</span>'}</td></tr>`;
+    }).join("") +
+    `<tr><td><b>Total</b></td><td class="num"><b>${money(totCost)}</b></td><td class="num"><b>${money(totVal)}</b> <span class="muted">(${signedMoney(totVal - totCost)})</span></td><td colspan="8" class="muted">Value is before sell fees</td></tr>`;
+}
+
+function renderBands(p) {
+  if (!p) return;
+  const b = p.bands, n = p.closed_count;
+  const row = (name, x) => `<tr><td>${name}</td><td class="num">${x.trades}</td><td class="num">${x.win_rate == null ? "–" : x.win_rate.toFixed(0) + "%"}</td><td class="num">${x.avg_pnl_pct == null ? "–" : pct(x.avg_pnl_pct, 2)}</td></tr>`;
+  const reasons = Object.entries(p.exit_reasons || {}).map(([k, v]) => `${esc(k)}: ${v}`).join(" · ");
+  $("bands").innerHTML = `<table><tr><th>Score band</th><th class="num">Trades</th><th class="num">Won</th><th class="num">Avg result</th></tr>
+    ${row("Bought under 75", b["60-74"])}${row("Strong (75+)", b["75-100"])}</table>
+    ${reasons ? `<p class="muted" style="font-size:13px">How trades ended: ${reasons}</p>` : ""}
+    <p class="muted" style="font-size:13px;margin-bottom:0">${n < 30
+      ? `${n ? `Only ${n} closed trade${n === 1 ? "" : "s"} so far.` : "No closed trades yet."} You need 30 or more, ideally 100+, before this means much. Let it run for a week or two.`
+      : `A trade counts as a win if the whole trade, including any half sold early, made money after costs.`}</p>`;
+}
+
+function renderClosed(p) {
+  if (!p || !p.closed.length) { $("closedTbl").innerHTML = `<tr><td class="muted">No closed paper trades yet.</td></tr>`; return; }
+  $("closedTbl").innerHTML = `<tr><th>Token</th><th class="num">Score</th><th class="num" title="Dollars spent to open the position, including buy fees">Cost</th><th class="num" title="Dollars received after sell fees">Got back</th><th class="num">Entry</th><th class="num">Exit</th><th>Why</th><th>AI</th><th class="num">P&L</th></tr>` +
+    p.closed.map(c => `<tr><td><b>${esc(c.symbol)}</b><span class="chain">${esc(c.chain)}</span></td><td class="num">${c.score}</td><td class="num">${money(c.cost)}</td><td class="num">${money(c.cost + c.pnl)}</td><td class="num">${price(c.entry_price)}</td>
+      <td class="num">${price(c.exit_price)}</td><td>${esc(c.exit_reason)}</td><td style="font-size:12px">${c.ai ? aiBadge(c.ai) : '<span class="muted">–</span>'}</td><td class="num">${pct(c.pnl_pct, 1)} <span class="muted">(${signedMoney(c.pnl)})</span>${c.realized ? `<br><span class="muted" style="font-size:12px">whole trade ${signedMoney(c.trade_pnl)}</span>` : ""}</td></tr>`).join("");
+}
+
+const COLS = [
+  ["symbol", "Token"], ["score", "Score", 1], [null, "Safety"], ["age_h", "Age", 1], ["price", "Price", 1],
+  ["chg_h1", "1h", 1], ["chg_h24", "24h", 1], ["liquidity", "Liquidity", 1], ["vol_h1", "Vol 1h", 1],
+  ["spike", "Vol spike", 1], [null, "Buys/Sells 1h", 1], [null, "Flags"],
+];
+
+function detail(r) {
+  const lines = r.parts.map(p => `<div>${esc(p.name)}</div><div class="pos">+${p.points} / ${p.max}</div><div class="muted">${esc(p.why)}</div>`)
+    .concat(r.penalties.map(p => `<div>${esc(p.name)}</div><div class="neg">${p.points}</div><div class="muted">${esc(p.why)}</div>`));
+  const s = r.safety;
+  let saf = `<span class="muted">Not rug-checked yet (only tokens with enough liquidity are checked, busiest first).</span>`;
+  if (s) {
+    const link = safeUrl(s.link);
+    saf = `<b>${esc(s.source)} check</b> · ${ago(r.safety_checked_at)}${link ? ` · <a href="${esc(link)}" target="_blank" rel="noopener">full report ↗</a>` : ""}
+      ${s.dangers.length ? `<ul class="safety neg">${s.dangers.map(d => `<li>${esc(d)}</li>`).join("")}</ul>` : ""}
+      ${s.warns.length ? `<ul class="safety warn">${s.warns.map(d => `<li>${esc(d)}</li>`).join("")}</ul>` : ""}
+      ${!s.dangers.length && !s.warns.length ? `<div class="pos">No problems found. That lowers the risk but doesn't rule out a scam.</div>` : ""}`;
+  }
+  const link = safeUrl(r.url);
+  return `<tr class="detail"><td colspan="${COLS.length}">
+    <div style="padding:4px"><span class="muted">${esc(r.name)} · ${esc(r.dex || "")} · <code>${esc(r.address)}</code></span>
+      ${link ? ` · <a href="${esc(link)}" target="_blank" rel="noopener">DEX Screener ↗</a>` : ""}</div>
+    <div style="padding:6px 4px">${saf}</div>
+    <div class="why">${lines.join("")}
+      <div>Round-trip cost</div><div class="${r.too_costly ? "neg" : ""}">${r.breakeven_pct.toFixed(1)}%</div><div class="muted">Fees, slippage, network fee and price impact for a paper-size trade in this pool, buying and selling.${r.too_costly ? ` <span class="neg">Over the ${S.maxCost}% limit, so it won't be traded.</span>` : ""}</div>
+      ${r.too_young ? `<div>Too young</div><div class="neg">no buy</div><div class="muted">Under ${S.minAge} hour old. Every rug in the first test was bought in its first 15 minutes, so nothing is bought before this.</div>` : ""}
+      <div><b>Total</b></div><div><b>${r.label === "Avoid" ? "≤15" : r.score}</b></div><div><b>${esc(r.label)}</b></div>
+    </div></td></tr>`;
+}
+
+function renderScan() {
+  const q = $("q").value.trim().toLowerCase(), ch = $("fChain").value;
+  let rows = S.rows.filter(r =>
+    (!q || r.symbol.toLowerCase().includes(q) || (r.name || "").toLowerCase().includes(q) || r.address.toLowerCase() === q) &&
+    (!ch || r.chain === ch) &&
+    (!$("fSafe").checked || (r.label !== "Avoid" && r.label !== "Too thin")) &&
+    (!$("fSpike").checked || r.flags.includes("volume_spike")) &&
+    (!$("fNew").checked || r.flags.includes("new")));
+  const k = S.sort;
+  rows = [...rows].sort((a, b) => {
+    const x = a[k], y = b[k];
+    if (x == null) return 1; if (y == null) return -1;
+    return (x < y ? -1 : x > y ? 1 : 0) * S.dir;
+  });
+  $("count").textContent = `${rows.length} of ${S.rows.length} tokens`;
+  let h = "<tr>" + COLS.map(([key, label, n]) =>
+    `<th class="${n ? "num" : ""}" data-k="${key || ""}">${label}${S.sort === key ? (S.dir < 0 ? " ▾" : " ▴") : ""}</th>`).join("") + "</tr>";
+  for (const r of rows.slice(0, 250)) {
+    const tot = r.buys_h1 + r.sells_h1;
+    h += `<tr class="main" data-k="${esc(r.key)}">
+      <td>${sym(r)} <span class="muted">${esc((r.name || "").slice(0, 24))}</span></td>
+      <td class="num">${scoreBar(r)}</td><td>${safetyCell(r)}</td><td class="num">${age(r.age_h)}</td>
+      <td class="num">${price(r.price)}</td><td class="num">${pct(r.chg_h1)}</td><td class="num">${pct(r.chg_h24)}</td>
+      <td class="num">${big(r.liquidity)}</td><td class="num">${big(r.vol_h1)}</td>
+      <td class="num">${r.spike == null ? "–" : `<span class="${r.spike >= 2 ? "warn" : ""}">${r.spike.toFixed(1)}x</span>`}</td>
+      <td class="num">${tot ? `<span class="pos">${r.buys_h1}</span> / <span class="neg">${r.sells_h1}</span>` : "–"}</td>
+      <td>${tags(r)}</td></tr>`;
+    if (S.open.has(r.key)) h += detail(r);
+  }
+  $("scanTbl").innerHTML = h;
+}
+
+$("scanTbl").addEventListener("click", e => {
+  if (e.target.closest("a")) return;
+  const th = e.target.closest("th");
+  if (th && th.dataset.k) {
+    const k = th.dataset.k;
+    S.dir = S.sort === k ? -S.dir : (k === "symbol" ? 1 : -1);
+    S.sort = k; renderScan(); return;
+  }
+  const tr = e.target.closest("tr.main");
+  if (tr) { const k = tr.dataset.k; S.open.has(k) ? S.open.delete(k) : S.open.add(k); renderScan(); }
+});
+["q", "fChain", "fSafe", "fSpike", "fNew"].forEach(id => $(id).addEventListener("input", renderScan));
+
+let aggDirty = false, depDirty = false, lockBusy = false;
+function renderLock(st) {
+  const p = st.paper; if (!p) return;
+  $("lockPct").textContent = st.config.lock_in_pct;
+  if (!lockBusy) $("lockIn").checked = !!p.lock_in_on;
+  if (p.lock_in_on && p.lock_in_baseline) {
+    const prog = (p.equity / p.lock_in_baseline - 1) * 100;
+    $("lockDesc").innerHTML = `Baseline <b>${money(p.lock_in_baseline)}</b> · sells everything at <b>${money(p.lock_in_trigger)}</b> · now ${money(p.equity)} (${pct(prog)}, goal +${st.config.lock_in_pct}%) · locked in ${p.lock_ins} time${p.lock_ins === 1 ? "" : "s"}`;
+  } else {
+    $("lockDesc").innerHTML = `<span class="muted">Off. When you tick it, today's value (${money(p.equity)}) becomes the baseline.${p.lock_ins ? ` Locked in ${p.lock_ins} time${p.lock_ins === 1 ? "" : "s"} so far.` : ""}</span>`;
+  }
+}
+$("lockIn").addEventListener("change", async () => {
+  lockBusy = true; $("lockSaved").textContent = "saving…";
+  try {
+    const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lock_in: $("lockIn").checked }) });
+    $("lockSaved").textContent = r.ok ? "✓ saved" : "couldn't save";
+  } catch (e) { $("lockSaved").textContent = "couldn't save"; }
+  lockBusy = false; tick();
+});
+function renderDep(st) {
+  const p = st.paper; if (!p) return;
+  const pct = depDirty ? Number($("dep").value) : st.config.deploy_pct;
+  if (!depDirty) $("dep").value = pct;
+  $("depPct").textContent = pct + "%";
+  const eq = p.equity || 0, inv = p.invested || 0;
+  const usedPct = eq ? inv / eq * 100 : 0;
+  $("depUsed").style.width = Math.min(100, usedPct) + "%";
+  $("depCap").style.width = pct + "%";
+  $("depDesc").innerHTML = `In trades now: <b>${money(inv)}</b> (${usedPct.toFixed(0)}%) · limit <b>${money(eq * pct / 100)}</b> of ${money(eq)} · cash ${money(p.cash)}`;
+}
+$("dep").addEventListener("input", () => { depDirty = true; $("depPct").textContent = $("dep").value + "%"; $("depSaved").textContent = ""; });
+$("dep").addEventListener("change", async () => {
+  const deploy_pct = Number($("dep").value);
+  $("depSaved").textContent = "saving…";
+  try {
+    const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ deploy_pct }) });
+    $("depSaved").textContent = r.ok ? "✓ saved" : "couldn't save";
+  } catch (e) { $("depSaved").textContent = "couldn't save"; }
+  depDirty = false;
+  tick();
+});
+function describeLevel(L) {
+  return `Buys at score <b>${L.signal_score}+</b> · bet <b>$${L.paper_min_trade_usd}–$${L.paper_trade_size_usd}</b> (bigger for higher scores) · sell half at <b>+${L.half_profit_pct}%</b>, trail the rest <b>${L.trail_pct}%</b> below its peak · stop <b>−${L.stop_loss_pct}%</b> · out if flat after ${L.stale_minutes} min · out within <b>${L.max_hold_minutes} min</b> · up to <b>${L.paper_max_open}</b> open trades`;
+}
+function renderAgg(st) {
+  if (!st.levels) return;
+  S.levels = st.levels;
+  const lvl = aggDirty ? Number($("agg").value) : st.config.aggressiveness;
+  if (!aggDirty) $("agg").value = lvl;
+  const L = st.levels[lvl];
+  $("aggName").textContent = `${lvl} · ${L.name}`;
+  $("aggDesc").innerHTML = describeLevel(L);
+}
+$("agg").addEventListener("input", () => {
+  aggDirty = true;
+  const L = S.levels && S.levels[$("agg").value];
+  if (L) { $("aggName").textContent = `${$("agg").value} · ${L.name}`; $("aggDesc").innerHTML = describeLevel(L); }
+  $("aggSaved").textContent = "";
+});
+$("agg").addEventListener("change", async () => {
+  const level = Number($("agg").value);
+  $("aggSaved").textContent = "saving…";
+  try {
+    const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ aggressiveness: level }) });
+    $("aggSaved").textContent = r.ok ? "✓ saved" : "couldn't save";
+  } catch (e) { $("aggSaved").textContent = "couldn't save"; }
+  aggDirty = false;
+  tick();
+});
+
+async function tick() {
+  try {
+    const st = await (await fetch("/api/state", { cache: "no-store" })).json();
+    S.rows = st.rows || []; S.maxCost = st.config.max_roundtrip_cost_pct; S.minAge = st.config.min_age_hours_to_trade; S.cfg = st.config;
+    renderStatus(st); renderAgg(st); renderDep(st); renderLock(st); renderAI(st); renderKpis(st); renderIdeas(S.rows, st.config);
+    renderOpen(st.paper); renderBands(st.paper); renderClosed(st.paper); renderScan();
+    $("errors").textContent = st.errors && st.errors.length ? `${st.errors.length} data errors on the last scan (e.g. ${st.errors[0]})` : "";
+  } catch (e) {
+    $("status").textContent = "Can't reach the scanner. Is dex_scanner.py still running?";
+  }
+}
+tick(); setInterval(tick, 5000);
+</script>
+</body>
+</html>

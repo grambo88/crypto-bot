@@ -1,0 +1,2 @@
+# Needed only for the AI review. The scanner itself uses plain Python.
+anthropic==2.25.0

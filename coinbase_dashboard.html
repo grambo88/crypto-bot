@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crypto Scanner (paper trading)</title>
+<style>
+  :root {
+    --bg: #0e1116; --card: #161b22; --line: #262c36; --text: #e6edf3;
+    --muted: #8b949e; --green: #3fb950; --red: #f85149; --amber: #d29922;
+    --blue: #58a6ff; --violet: #bc8cff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 16px 24px; border-bottom: 1px solid var(--line);
+           display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+  h1 { font-size: 18px; margin: 0; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  .muted { color: var(--muted); }
+  .banner { background: #2d2306; border: 1px solid #5c4813; color: #f0d58c;
+            padding: 10px 24px; font-size: 13px; }
+  main { padding: 20px 24px; display: grid; gap: 18px; max-width: 1400px; margin: 0 auto; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+  .kpi .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .kpi .l { color: var(--muted); font-size: 12px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; cursor: pointer; user-select: none; }
+  td.num, th.num { text-align: right; }
+  tr.main:hover { background: #1c222b; cursor: pointer; }
+  .pos { color: var(--green); } .neg { color: var(--red); }
+  .bar { position: relative; width: 110px; height: 18px; background: #0b0e13; border-radius: 4px; overflow: hidden; display: inline-block; vertical-align: middle; }
+  .bar span { position: absolute; inset: 0 auto 0 0; border-radius: 4px; }
+  .bar b { position: absolute; inset: 0; text-align: center; font-size: 12px; line-height: 18px; font-weight: 600; }
+  .tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 10px; margin-right: 4px; border: 1px solid; }
+  .tag.volume_spike { color: var(--amber); border-color: #5c4813; }
+  .tag.new_listing { color: var(--violet); border-color: #4b3579; }
+  .tag.trending { color: var(--blue); border-color: #1f4170; }
+  .tag.limit { color: var(--muted); border-color: var(--line); }
+  .detail td { background: #11161d; white-space: normal; }
+  .why { display: grid; grid-template-columns: 150px 70px 1fr; gap: 4px 12px; font-size: 13px; padding: 6px 4px; }
+  .controls { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+  input[type=search] { background: #0b0e13; border: 1px solid var(--line); color: var(--text); padding: 6px 10px; border-radius: 6px; }
+  .sugg { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+  .sugg .card { padding: 12px; }
+  .scroll { overflow-x: auto; }
+  details summary { cursor: pointer; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--green); margin-right: 6px; }
+  .dot.busy { background: var(--amber); animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Coinbase Scanner <span class="muted" style="font-weight:400">· paper trading</span></h1>
+  <div id="status" class="muted">Connecting…</div>
+</header>
+<div class="banner">
+  <b>Paper trading only.</b> No real orders are placed. The Setup Score is a rules-based checklist, not a probability or a promise of profit.
+  New and small coins carry high scam, rug-pull and delisting risk. At a $100 balance, fees decide a lot: see "break-even" on each idea.
+</div>
+<main>
+  <section class="kpis" id="kpis"></section>
+
+  <section class="card">
+    <h2>Trade ideas <span class="muted" id="ideasNote" style="font-weight:400"></span></h2>
+    <div class="sugg" id="ideas"></div>
+  </section>
+
+  <section class="grid2">
+    <div class="card">
+      <h2>Open paper positions</h2>
+      <div class="scroll"><table id="openTbl"></table></div>
+    </div>
+    <div class="card">
+      <h2>Did the score work? <span class="muted" style="font-weight:400">(closed paper trades)</span></h2>
+      <div id="bands"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Market scan</h2>
+    <div class="controls">
+      <input type="search" id="q" placeholder="Search coin…">
+      <label><input type="checkbox" id="fSpike"> Volume spikes only</label>
+      <label><input type="checkbox" id="fNew"> New listings only</label>
+      <label><input type="checkbox" id="fTrend"> Trending only</label>
+      <span class="muted" id="count"></span>
+    </div>
+    <div class="scroll"><table id="scanTbl"></table></div>
+  </section>
+
+  <section class="grid2">
+    <div class="card">
+      <h2>Closed paper trades</h2>
+      <div class="scroll"><table id="closedTbl"></table></div>
+    </div>
+    <div class="card">
+      <h2>How the Setup Score works</h2>
+      <div class="muted" style="font-size:13px">
+        <p>Each coin starts at 0 and earns points for five things, up to 100:</p>
+        <ul>
+          <li><b>Volume surge (30):</b> last 3 hours vs a normal hour over the past week.</li>
+          <li><b>Price confirms (20):</b> the price is rising with the volume, not falling.</li>
+          <li><b>Trend (15):</b> price above its recent averages.</li>
+          <li><b>Liquidity (20):</b> enough trading that you can get in and out cheaply.</li>
+          <li><b>Not chasing (15):</b> it hasn't already pumped a lot today.</li>
+        </ul>
+        <p>Then it loses points for risks: brand-new listing (−15), small or unknown project (−10), wide buy/sell spread (−10), very jumpy price (−5).</p>
+        <p><b>60+</b> becomes a paper trade idea. The table on the right tracks how often those ideas actually made money after fees. That measured win rate, once it has dozens of trades, is the honest answer to "how likely is this to work?"</p>
+        <p>Click any row in the market scan to see exactly why it scored what it did.</p>
+      </div>
+    </div>
+  </section>
+  <div class="muted" id="errors" style="font-size:12px"></div>
+</main>
+
+<script>
+const S = { rows: [], sort: "score", dir: -1, open: new Set(), state: null };
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function money(x, d = 2) { return x == null ? "–" : "$" + Number(x).toLocaleString(undefined, {minimumFractionDigits: d, maximumFractionDigits: d}); }
+function big(x) {
+  if (x == null) return "–";
+  if (x >= 1e9) return "$" + (x / 1e9).toFixed(2) + "B";
+  if (x >= 1e6) return "$" + (x / 1e6).toFixed(1) + "M";
+  if (x >= 1e3) return "$" + (x / 1e3).toFixed(0) + "K";
+  return "$" + x.toFixed(0);
+}
+function price(x) {
+  if (x == null) return "–";
+  const d = x >= 100 ? 2 : x >= 1 ? 3 : x >= 0.01 ? 5 : 8;
+  return "$" + Number(x).toFixed(d);
+}
+function pct(x, d = 1) { return x == null ? "–" : `<span class="${x >= 0 ? "pos" : "neg"}">${x >= 0 ? "+" : ""}${x.toFixed(d)}%</span>`; }
+function scoreColor(s) { return s >= 75 ? "var(--green)" : s >= 60 ? "#2ea043aa" : s >= 40 ? "var(--amber)" : "#6e7681"; }
+function scoreBar(s, label) {
+  return `<span class="bar" title="${esc(label)}"><span style="width:${s}%;background:${scoreColor(s)}"></span><b>${s}</b></span>`;
+}
+const TAGS = { volume_spike: "volume spike", new_listing: "new listing", trending: "trending" };
+function tags(r) {
+  let h = r.flags.map(f => `<span class="tag ${f}">${TAGS[f] || f}</span>`).join("");
+  if (r.limit_only) h += `<span class="tag limit">limit orders only</span>`;
+  return h;
+}
+function ago(iso) {
+  if (!iso) return "–";
+  const s = (Date.now() - new Date(iso)) / 1000;
+  if (s < 60) return Math.round(s) + "s ago";
+  if (s < 3600) return Math.round(s / 60) + "m ago";
+  return (s / 3600).toFixed(1) + "h ago";
+}
+function hoursSince(ts) { return ((Date.now() / 1000 - ts) / 3600).toFixed(1) + "h"; }
+
+function renderStatus(st) {
+  const busy = st.status !== "Waiting for next scan";
+  let txt = `<span class="dot ${busy ? "busy" : ""}"></span>${esc(st.status)}`;
+  if (st.progress) txt += ` (${esc(st.progress)})`;
+  txt += ` · last scan ${ago(st.last_scan_finished)}`;
+  if (!busy && st.next_scan_at) {
+    const s = Math.max(0, Math.round((new Date(st.next_scan_at) - Date.now()) / 1000));
+    txt += ` · next in ${Math.floor(s / 60)}m ${s % 60}s`;
+  }
+  txt += ` · CoinGecko: ${esc(st.coingecko)}`;
+  $("status").innerHTML = txt;
+}
+
+function renderKpis(p, cfg) {
+  if (!p) return;
+  const wr = p.win_rate == null ? "–" : p.win_rate.toFixed(0) + "%";
+  $("kpis").innerHTML = [
+    ["Paper balance", money(p.equity), `started at ${money(p.start_balance)}`],
+    ["Total P&L", `<span class="${p.total_pnl >= 0 ? "pos" : "neg"}">${p.total_pnl >= 0 ? "+" : "−"}${money(Math.abs(p.total_pnl))}</span>`, `fees paid ${money(p.total_fees)}`],
+    ["Open positions", `${p.open.length} / ${cfg.paper_max_open}`, `cash ${money(p.cash)}`],
+    ["Closed trades", p.closed_count, `win rate ${wr}`],
+    ["Break-even per trade", `${(2 * cfg.fee_pct_per_side).toFixed(1)}%+`, `${cfg.fee_pct_per_side}% fee each way, plus spread`],
+  ].map(([l, v, sub]) => `<div class="card kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="l">${sub}</div></div>`).join("");
+}
+
+function renderIdeas(rows, cfg) {
+  const ideas = rows.filter(r => r.suggestion).slice(0, 9);
+  $("ideasNote").textContent = `· coins scoring ${cfg.signal_score}+ · take profit +${cfg.take_profit_pct}%, stop −${cfg.stop_loss_pct}%, max ${cfg.max_hold_hours}h`;
+  if (!ideas.length) {
+    $("ideas").innerHTML = `<div class="muted">No coin scores ${cfg.signal_score}+ right now. That's normal and fine: most of the time the best trade is no trade.</div>`;
+    return;
+  }
+  $("ideas").innerHTML = ideas.map(r => {
+    const s = r.suggestion;
+    const top = [...r.parts].sort((a, b) => b.points - a.points)[0];
+    const risk = r.penalties.map(p => p.name).join(", ");
+    return `<div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div><b>${esc(r.symbol)}</b> <span class="muted">${esc(r.name)}</span></div>${scoreBar(r.score, r.label)}
+      </div>
+      <div style="margin:6px 0">${tags(r)}</div>
+      <div style="font-size:13px">
+        Entry ${price(s.entry)} · Target ${price(s.take_profit)} · Stop ${price(s.stop_loss)}<br>
+        Break-even move: <b>${r.breakeven_pct.toFixed(2)}%</b><br>
+        If target hits: ${pct(s.net_if_tp)} net · If stop hits: ${pct(s.net_if_sl)} net<br>
+        <span class="muted">Main reason: ${esc(top.why)}</span>
+        ${risk ? `<br><span class="neg">Risks: ${esc(risk)}</span>` : ""}
+      </div>
+    </div>`;
+  }).join("");
+}
+
+function renderOpen(p) {
+  if (!p || !p.open.length) { $("openTbl").innerHTML = `<tr><td class="muted">No open paper positions.</td></tr>`; return; }
+  $("openTbl").innerHTML = `<tr><th>Coin</th><th class="num">Entry</th><th class="num">Now</th><th class="num">P&L</th><th class="num">Target</th><th class="num">Stop</th><th class="num">Held</th><th class="num">Score</th></tr>` +
+    p.open.map(o => {
+      const ch = (o.last_price / o.entry_price - 1) * 100;
+      return `<tr><td><b>${esc(o.symbol)}</b></td><td class="num">${price(o.entry_price)}</td><td class="num">${price(o.last_price)}</td>
+        <td class="num">${pct(ch)}</td><td class="num">${price(o.take_profit)}</td><td class="num">${price(o.stop_loss)}</td>
+        <td class="num">${hoursSince(o.entry_time)}</td><td class="num">${o.score}</td></tr>`;
+    }).join("");
+}
+
+function renderBands(p) {
+  if (!p) return;
+  const b = p.bands;
+  const row = (name, x) => `<tr><td>${name}</td><td class="num">${x.trades}</td><td class="num">${x.win_rate == null ? "–" : x.win_rate.toFixed(0) + "%"}</td><td class="num">${x.avg_pnl_pct == null ? "–" : pct(x.avg_pnl_pct, 2)}</td></tr>`;
+  const n = p.closed_count;
+  $("bands").innerHTML = `<table><tr><th>Score band</th><th class="num">Trades</th><th class="num">Won</th><th class="num">Avg result</th></tr>
+    ${row("Setup (60–74)", b["60-74"])}${row("Strong (75+)", b["75-100"])}</table>
+    <p class="muted" style="font-size:13px;margin-bottom:0">${n < 30
+      ? `${n ? `Only ${n} closed trade${n === 1 ? "" : "s"} so far.` : "No closed trades yet."} You need at least 30, ideally 100+, before these numbers mean much. Let it run for a few weeks.`
+      : `Compare the win rate with the break-even math: with a +8% target and −4% stop, you need to win well over a third of trades just to cover fees.`}</p>`;
+}
+
+function renderClosed(p) {
+  if (!p || !p.closed.length) { $("closedTbl").innerHTML = `<tr><td class="muted">No closed paper trades yet.</td></tr>`; return; }
+  $("closedTbl").innerHTML = `<tr><th>Coin</th><th class="num">Score</th><th class="num">Entry</th><th class="num">Exit</th><th>Why</th><th class="num">P&L</th></tr>` +
+    p.closed.map(c => `<tr><td><b>${esc(c.symbol)}</b></td><td class="num">${c.score}</td><td class="num">${price(c.entry_price)}</td>
+      <td class="num">${price(c.exit_price)}</td><td>${esc(c.exit_reason)}</td><td class="num">${pct(c.pnl_pct, 2)} <span class="muted">(${money(c.pnl)})</span></td></tr>`).join("");
+}
+
+const COLS = [
+  ["symbol", "Coin"], ["score", "Score", 1], ["price", "Price", 1], ["ret_1h", "1h", 1], ["ret_24h", "24h", 1],
+  ["ret_7d", "7d", 1], ["vol_24h", "Volume 24h", 1], ["spike", "Vol spike", 1], ["market_cap", "Mkt cap", 1], [null, "Flags"],
+];
+
+function renderScan() {
+  const q = $("q").value.trim().toLowerCase();
+  let rows = S.rows.filter(r =>
+    (!q || r.symbol.toLowerCase().includes(q) || (r.name || "").toLowerCase().includes(q)) &&
+    (!$("fSpike").checked || r.flags.includes("volume_spike")) &&
+    (!$("fNew").checked || r.flags.includes("new_listing")) &&
+    (!$("fTrend").checked || r.flags.includes("trending")));
+  const k = S.sort;
+  rows = [...rows].sort((a, b) => {
+    const x = a[k], y = b[k];
+    if (x == null) return 1; if (y == null) return -1;
+    return (x < y ? -1 : x > y ? 1 : 0) * S.dir;
+  });
+  $("count").textContent = `${rows.length} of ${S.rows.length} coins`;
+  let h = "<tr>" + COLS.map(([key, label, num]) =>
+    `<th class="${num ? "num" : ""}" data-k="${key || ""}">${label}${S.sort === key ? (S.dir < 0 ? " ▾" : " ▴") : ""}</th>`).join("") + "</tr>";
+  for (const r of rows.slice(0, 200)) {
+    h += `<tr class="main" data-p="${esc(r.product)}">
+      <td><b>${esc(r.symbol)}</b> <span class="muted">${esc(r.name !== r.symbol ? r.name : "")}</span></td>
+      <td class="num">${scoreBar(r.score, r.label)}</td>
+      <td class="num">${price(r.price)}</td><td class="num">${pct(r.ret_1h)}</td><td class="num">${pct(r.ret_24h)}</td>
+      <td class="num">${pct(r.ret_7d)}</td><td class="num">${big(r.vol_24h)}</td>
+      <td class="num">${r.spike == null ? "–" : `<span style="color:${r.spike >= 2 ? "var(--amber)" : "inherit"}">${r.spike.toFixed(1)}x</span>`}</td>
+      <td class="num">${big(r.market_cap)}</td><td>${tags(r)}</td></tr>`;
+    if (S.open.has(r.product)) {
+      const lines = r.parts.map(p => `<div>${esc(p.name)}</div><div class="pos">+${p.points} / ${p.max}</div><div class="muted">${esc(p.why)}</div>`)
+        .concat(r.penalties.map(p => `<div>${esc(p.name)}</div><div class="neg">${p.points}</div><div class="muted">${esc(p.why)}</div>`));
+      h += `<tr class="detail"><td colspan="${COLS.length}">
+        <div class="why">${lines.join("")}
+          <div>Break-even</div><div>${r.breakeven_pct.toFixed(2)}%</div><div class="muted">The price must rise this much just to cover fees${r.spread_pct != null ? ` and the ${r.spread_pct.toFixed(2)}% spread` : ""}.</div>
+          <div><b>Total</b></div><div><b>${r.score}</b></div><div><b>${esc(r.label)}</b> <span class="muted">· ${r.history_hours < 168 ? `about ${Math.round(r.history_hours / 24)} days of Coinbase history` : ""}</span></div>
+        </div></td></tr>`;
+    }
+  }
+  $("scanTbl").innerHTML = h;
+}
+
+$("scanTbl").addEventListener("click", e => {
+  const th = e.target.closest("th");
+  if (th && th.dataset.k) {
+    const k = th.dataset.k;
+    S.dir = S.sort === k ? -S.dir : (k === "symbol" ? 1 : -1);
+    S.sort = k; renderScan(); return;
+  }
+  const tr = e.target.closest("tr.main");
+  if (tr) { const p = tr.dataset.p; S.open.has(p) ? S.open.delete(p) : S.open.add(p); renderScan(); }
+});
+["q", "fSpike", "fNew", "fTrend"].forEach(id => $(id).addEventListener("input", renderScan));
+
+async function tick() {
+  try {
+    const st = await (await fetch("/api/state", { cache: "no-store" })).json();
+    S.state = st; S.rows = st.rows || [];
+    renderStatus(st); renderKpis(st.paper, st.config); renderIdeas(S.rows, st.config);
+    renderOpen(st.paper); renderBands(st.paper); renderClosed(st.paper); renderScan();
+    $("errors").textContent = st.errors && st.errors.length ? `${st.errors.length} data errors on the last scan (e.g. ${st.errors[0]})` : "";
+  } catch (e) {
+    $("status").textContent = "Can't reach the scanner. Is coinbase_scanner.py still running?";
+  }
+}
+tick(); setInterval(tick, 5000);
+</script>
+</body>
+</html>

@@ -1,0 +1,38 @@
+# How to run the bot. Used by every "docker compose" command.
+name: crypto-bot
+
+services:
+  bot:
+    build: .
+    image: crypto-bot
+    # Start again after a crash or a VM reboot, unless you stopped it yourself.
+    restart: unless-stopped
+    # Pass on stop signals properly, so stopping is quick.
+    init: true
+    # Run as your own VM user instead of root, so you own the files in data/.
+    user: "${BOT_UID:?run the .env step in the guide first}:${BOT_GID:?run the .env step in the guide first}"
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      TZ: ${TZ:-UTC}
+    volumes:
+      # The paper account and logs live on the VM, so rebuilding never erases them.
+      - ./data:/app/data
+    ports:
+      # Keep the 127.0.0.1. Without it, the dashboard is open to the internet
+      # if the cloud firewall allows the port, and Docker skips the VM's own firewall.
+      - "127.0.0.1:8765:8765"
+    healthcheck:
+      test: ["CMD", "python", "healthcheck.py"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    # The bot needs no special system powers.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Keep logs from filling the disk.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
